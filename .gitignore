@@ -1,0 +1,4 @@
+git_simulator
+git_simulator.exe
+*.o
+.vscode/
