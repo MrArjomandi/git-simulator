@@ -1,0 +1,729 @@
+#include <iostream>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <stdexcept>
+#include <ctime>
+#include <iomanip>
+#include <cctype>
+#include <limits>
+
+using namespace std;
+
+// ============================================================
+// 1) File-system classes
+// ============================================================
+
+class File {
+public:
+    string name;
+    vector<string> lines;
+
+    File() {}
+
+    File(const string& fileName) {
+        name = fileName;
+    }
+};
+
+class Directory {
+public:
+    string name;
+    vector<File> files;
+    vector<Directory> directories;
+
+    Directory() {
+        name = "";
+    }
+
+    Directory(const string& directoryName) {
+        name = directoryName;
+    }
+
+    int findFileIndex(const string& fileName) const {
+        for (int i = 0; i < (int)files.size(); i++) {
+            if (files[i].name == fileName) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    int findDirectoryIndex(const string& directoryName) const {
+        for (int i = 0; i < (int)directories.size(); i++) {
+            if (directories[i].name == directoryName) {
+                return i;
+            }
+        }
+        return -1;
+    }
+};
+
+class FileSnapshot {
+public:
+    string path;
+    vector<string> lines;
+
+    FileSnapshot() {}
+
+    FileSnapshot(const string& filePath, const vector<string>& fileLines) {
+        path = filePath;
+        lines = fileLines;
+    }
+};
+
+class FileSystem {
+private:
+    Directory root;
+    vector<string> currentPath;
+
+    Directory* getDirectoryPointer(const vector<string>& path) {
+        Directory* current = &root;
+        for (int i = 0; i < (int)path.size(); i++) {
+            int index = current->findDirectoryIndex(path[i]);
+            if (index == -1) {
+                return NULL;
+            }
+            current = &current->directories[index];
+        }
+        return current;
+    }
+
+    const Directory* getDirectoryPointer(const vector<string>& path) const {
+        const Directory* current = &root;
+        for (int i = 0; i < (int)path.size(); i++) {
+            int index = current->findDirectoryIndex(path[i]);
+            if (index == -1) {
+                return NULL;
+            }
+            current = &current->directories[index];
+        }
+        return current;
+    }
+
+    bool directoryContainsAnyFile(const Directory& directory) const {
+        if (!directory.files.empty()) {
+            return true;
+        }
+        for (int i = 0; i < (int)directory.directories.size(); i++) {
+            if (directoryContainsAnyFile(directory.directories[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool isCurrentDirectoryOrChild(const vector<string>& path) const {
+        if (path.size() > currentPath.size()) {
+            return false;
+        }
+        for (int i = 0; i < (int)path.size(); i++) {
+            if (path[i] != currentPath[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void collectRecursive(const Directory& directory,
+                          const string& relativePrefix,
+                          vector<FileSnapshot>& result) const {
+        for (int i = 0; i < (int)directory.files.size(); i++) {
+            string filePath = relativePrefix;
+            if (filePath != "") {
+                filePath += "/";
+            }
+            filePath += directory.files[i].name;
+            result.push_back(FileSnapshot(filePath, directory.files[i].lines));
+        }
+
+        for (int i = 0; i < (int)directory.directories.size(); i++) {
+            string nextPrefix = relativePrefix;
+            if (nextPrefix != "") {
+                nextPrefix += "/";
+            }
+            nextPrefix += directory.directories[i].name;
+            collectRecursive(directory.directories[i], nextPrefix, result);
+        }
+    }
+
+public:
+    FileSystem() : root("") {
+        currentPath.clear();
+    }
+
+    static bool isValidName(const string& name) {
+        if (name == "" || name == "." || name == "..") {
+            return false;
+        }
+
+        for (int i = 0; i < (int)name.size(); i++) {
+            char ch = name[i];
+            bool valid = (ch >= 'a' && ch <= 'z') ||
+                         (ch >= 'A' && ch <= 'Z') ||
+                         (ch >= '0' && ch <= '9') ||
+                         ch == '.' || ch == '-' || ch == '_';
+            if (!valid) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static vector<string> splitPath(const string& path) {
+        vector<string> parts;
+        string current = "";
+
+        for (int i = 0; i < (int)path.size(); i++) {
+            if (path[i] == '/') {
+                if (current != "") {
+                    parts.push_back(current);
+                    current = "";
+                }
+            } else {
+                current += path[i];
+            }
+        }
+
+        if (current != "") {
+            parts.push_back(current);
+        }
+        return parts;
+    }
+
+    static string joinPath(const vector<string>& parts) {
+        if (parts.size() == 0) {
+            return "/";
+        }
+
+        string result = "";
+        for (int i = 0; i < (int)parts.size(); i++) {
+            result += "/" + parts[i];
+        }
+        return result;
+    }
+
+    const vector<string>& getCurrentPathParts() const {
+        return currentPath;
+    }
+
+    bool pathContainsCurrentDirectory(const vector<string>& path) const {
+        if (path.size() > currentPath.size()) {
+            return false;
+        }
+        for (int i = 0; i < (int)path.size(); i++) {
+            if (path[i] != currentPath[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    string getCurrentPath() const {
+        return joinPath(currentPath);
+    }
+
+    vector<string> resolveDirectoryAddress(const string& address) const {
+        vector<string> result;
+        if (address.size() > 0 && address[0] == '/') {
+            result.clear();
+        } else {
+            result = currentPath;
+        }
+
+        vector<string> parts = splitPath(address);
+        for (int i = 0; i < (int)parts.size(); i++) {
+            if (parts[i] == ".") {
+                continue;
+            }
+
+            if (parts[i] == "..") {
+                if (result.size() > 0) {
+                    result.pop_back();
+                }
+                continue;
+            }
+
+            if (!isValidName(parts[i])) {
+                throw runtime_error("invalid directory path");
+            }
+
+            result.push_back(parts[i]);
+            if (getDirectoryPointer(result) == NULL) {
+                throw runtime_error("directory does not exist: " + address);
+            }
+        }
+
+        if (getDirectoryPointer(result) == NULL) {
+            throw runtime_error("directory does not exist: " + address);
+        }
+        return result;
+    }
+
+    void changeDirectory(const string& address) {
+        currentPath = resolveDirectoryAddress(address);
+    }
+
+    void makeDirectory(const string& name) {
+        if (!isValidName(name)) {
+            throw runtime_error("invalid directory name");
+        }
+
+        Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        if (current->findDirectoryIndex(name) != -1 || current->findFileIndex(name) != -1) {
+            throw runtime_error("a file or directory with this name already exists");
+        }
+
+        current->directories.push_back(Directory(name));
+    }
+
+    void touchFile(const string& name) {
+        if (!isValidName(name)) {
+            throw runtime_error("invalid file name");
+        }
+
+        Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        if (current->findDirectoryIndex(name) != -1) {
+            throw runtime_error("a directory with this name already exists");
+        }
+
+        // touch on an existing file keeps its content unchanged.
+        if (current->findFileIndex(name) != -1) {
+            return;
+        }
+
+        current->files.push_back(File(name));
+    }
+
+    void writeFile(const string& name, const string& text) {
+        if (!isValidName(name)) {
+            throw runtime_error("invalid file name");
+        }
+
+        Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        if (current->findDirectoryIndex(name) != -1) {
+            throw runtime_error("a directory with this name already exists");
+        }
+
+        int index = current->findFileIndex(name);
+        if (index == -1) {
+            current->files.push_back(File(name));
+            index = (int)current->files.size() - 1;
+        }
+
+        current->files[index].lines.clear();
+        current->files[index].lines.push_back(text);
+    }
+
+    void appendFile(const string& name, const string& text) {
+        if (!isValidName(name)) {
+            throw runtime_error("invalid file name");
+        }
+
+        Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        if (current->findDirectoryIndex(name) != -1) {
+            throw runtime_error("a directory with this name already exists");
+        }
+
+        int index = current->findFileIndex(name);
+        if (index == -1) {
+            current->files.push_back(File(name));
+            index = (int)current->files.size() - 1;
+        }
+
+        current->files[index].lines.push_back(text);
+    }
+
+    vector<string> readFile(const string& name) const {
+        if (!isValidName(name)) {
+            throw runtime_error("invalid file name");
+        }
+
+        const Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        int index = current->findFileIndex(name);
+        if (index == -1) {
+            if (current->findDirectoryIndex(name) != -1) {
+                throw runtime_error("the specified name is a directory");
+            }
+            throw runtime_error("file does not exist: " + name);
+        }
+        return current->files[index].lines;
+    }
+
+    void removeFile(const string& name) {
+        if (!isValidName(name)) {
+            throw runtime_error("invalid file name");
+        }
+
+        Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        int index = current->findFileIndex(name);
+        if (index == -1) {
+            if (current->findDirectoryIndex(name) != -1) {
+                throw runtime_error("rm only removes files, not directories");
+            }
+            throw runtime_error("file does not exist: " + name);
+        }
+
+        current->files.erase(current->files.begin() + index);
+    }
+
+    bool fileExistsAbsolute(const vector<string>& absoluteParts) const {
+        if (absoluteParts.size() == 0) {
+            return false;
+        }
+
+        vector<string> directoryParts;
+        for (int i = 0; i < (int)absoluteParts.size() - 1; i++) {
+            directoryParts.push_back(absoluteParts[i]);
+        }
+
+        const Directory* parent = getDirectoryPointer(directoryParts);
+        if (parent == NULL) {
+            return false;
+        }
+        return parent->findFileIndex(absoluteParts[absoluteParts.size() - 1]) != -1;
+    }
+
+    vector<string> readFileAbsolute(const vector<string>& absoluteParts) const {
+        if (absoluteParts.size() == 0) {
+            throw runtime_error("invalid file path");
+        }
+
+        vector<string> directoryParts;
+        for (int i = 0; i < (int)absoluteParts.size() - 1; i++) {
+            directoryParts.push_back(absoluteParts[i]);
+        }
+
+        const Directory* parent = getDirectoryPointer(directoryParts);
+        if (parent == NULL) {
+            throw runtime_error("file does not exist");
+        }
+
+        int index = parent->findFileIndex(absoluteParts[absoluteParts.size() - 1]);
+        if (index == -1) {
+            throw runtime_error("file does not exist");
+        }
+        return parent->files[index].lines;
+    }
+
+    void setFileAbsolute(const vector<string>& absoluteParts, const vector<string>& lines) {
+        if (absoluteParts.size() == 0) {
+            throw runtime_error("invalid file path");
+        }
+
+        vector<string> directoryParts;
+        for (int i = 0; i < (int)absoluteParts.size() - 1; i++) {
+            directoryParts.push_back(absoluteParts[i]);
+        }
+
+        // Parent directories are created when restoring a snapshot if needed.
+        Directory* parent = &root;
+        for (int i = 0; i < (int)directoryParts.size(); i++) {
+            int index = parent->findDirectoryIndex(directoryParts[i]);
+            if (index == -1) {
+                if (parent->findFileIndex(directoryParts[i]) != -1) {
+                    throw runtime_error("cannot restore file because a parent path is a file");
+                }
+                parent->directories.push_back(Directory(directoryParts[i]));
+                index = (int)parent->directories.size() - 1;
+            }
+            parent = &parent->directories[index];
+        }
+
+        string fileName = absoluteParts[absoluteParts.size() - 1];
+        int sameNameDirectory = parent->findDirectoryIndex(fileName);
+        if (sameNameDirectory != -1) {
+            Directory& conflictingDirectory = parent->directories[sameNameDirectory];
+            vector<string> conflictingDirectoryPath = directoryParts;
+            conflictingDirectoryPath.push_back(fileName);
+
+            if (isCurrentDirectoryOrChild(conflictingDirectoryPath)) {
+                throw runtime_error("cannot replace the current working directory with a file");
+            }
+            if (directoryContainsAnyFile(conflictingDirectory)) {
+                throw runtime_error("cannot restore file because a directory contains files with the same path");
+            }
+
+            // Empty directories are not part of a commit snapshot. Remove the
+            // empty directory tree so a file can occupy the same path.
+            parent->directories.erase(parent->directories.begin() + sameNameDirectory);
+        }
+
+        int fileIndex = parent->findFileIndex(fileName);
+        if (fileIndex == -1) {
+            parent->files.push_back(File(fileName));
+            fileIndex = (int)parent->files.size() - 1;
+        }
+        parent->files[fileIndex].lines = lines;
+    }
+
+    void removeFileAbsolute(const vector<string>& absoluteParts) {
+        if (absoluteParts.size() == 0) {
+            return;
+        }
+
+        vector<string> directoryParts;
+        for (int i = 0; i < (int)absoluteParts.size() - 1; i++) {
+            directoryParts.push_back(absoluteParts[i]);
+        }
+
+        Directory* parent = getDirectoryPointer(directoryParts);
+        if (parent == NULL) {
+            return;
+        }
+
+        int index = parent->findFileIndex(absoluteParts[absoluteParts.size() - 1]);
+        if (index != -1) {
+            parent->files.erase(parent->files.begin() + index);
+        }
+    }
+
+    vector<string> listCurrentDirectory() const {
+        vector<string> names;
+        const Directory* current = getDirectoryPointer(currentPath);
+        if (current == NULL) {
+            throw runtime_error("current directory does not exist");
+        }
+
+        for (int i = 0; i < (int)current->files.size(); i++) {
+            names.push_back(current->files[i].name);
+        }
+        for (int i = 0; i < (int)current->directories.size(); i++) {
+            names.push_back(current->directories[i].name);
+        }
+        sort(names.begin(), names.end());
+        return names;
+    }
+
+    vector<FileSnapshot> collectFilesUnder(const vector<string>& directoryParts,
+                                           const string& relativePrefix) const {
+        const Directory* directory = getDirectoryPointer(directoryParts);
+        if (directory == NULL) {
+            throw runtime_error("directory does not exist");
+        }
+
+        vector<FileSnapshot> result;
+        collectRecursive(*directory, relativePrefix, result);
+        sort(result.begin(), result.end(), snapshotPathLess);
+        return result;
+    }
+
+    static bool snapshotPathLess(const FileSnapshot& first, const FileSnapshot& second) {
+        return first.path < second.path;
+    }
+};
+
+// ============================================================
+// 5) Command parser and shell commands
+// ============================================================
+
+vector<string> tokenize(const string& line) {
+    vector<string> tokens;
+    string current = "";
+    bool inQuotes = false;
+    bool tokenStarted = false;
+
+    for (int i = 0; i < (int)line.size(); i++) {
+        char ch = line[i];
+
+        if (ch == '\\' && inQuotes && i + 1 < (int)line.size() &&
+            (line[i + 1] == '"' || line[i + 1] == '\\')) {
+            current += line[i + 1];
+            i++;
+            tokenStarted = true;
+            continue;
+        }
+
+        if (ch == '"') {
+            inQuotes = !inQuotes;
+            tokenStarted = true;
+            continue;
+        }
+
+        if (!inQuotes && isspace((unsigned char)ch)) {
+            if (tokenStarted) {
+                tokens.push_back(current);
+                current = "";
+                tokenStarted = false;
+            }
+            continue;
+        }
+
+        if (!inQuotes && ch == '>') {
+            if (tokenStarted) {
+                tokens.push_back(current);
+                current = "";
+                tokenStarted = false;
+            }
+            if (i + 1 < (int)line.size() && line[i + 1] == '>') {
+                tokens.push_back(">>");
+                i++;
+            } else {
+                tokens.push_back(">");
+            }
+            continue;
+        }
+
+        current += ch;
+        tokenStarted = true;
+    }
+
+    if (inQuotes) {
+        throw runtime_error("missing closing double quote");
+    }
+
+    if (tokenStarted) {
+        tokens.push_back(current);
+    }
+    return tokens;
+}
+
+class CommandProcessor {
+private:
+    FileSystem fileSystem;
+
+    void executeEcho(const vector<string>& tokens) {
+        if (tokens.size() != 4 || (tokens[2] != ">" && tokens[2] != ">>")) {
+            throw runtime_error("usage: echo \"TEXT\" > FILE_NAME or echo \"TEXT\" >> FILE_NAME");
+        }
+
+        if (tokens[2] == ">") {
+            fileSystem.writeFile(tokens[3], tokens[1]);
+        } else {
+            fileSystem.appendFile(tokens[3], tokens[1]);
+        }
+    }
+
+public:
+    void executeLine(const string& line) {
+        vector<string> tokens = tokenize(line);
+        if (tokens.size() == 0) {
+            return;
+        }
+
+        if (tokens[0] == "exit") {
+            if (tokens.size() != 1) {
+                throw runtime_error("usage: exit");
+            }
+            throw runtime_error("__EXIT__");
+        }
+
+        if (tokens[0] == "pwd") {
+            if (tokens.size() != 1) {
+                throw runtime_error("usage: pwd");
+            }
+            cout << fileSystem.getCurrentPath() << endl;
+            return;
+        }
+
+        if (tokens[0] == "mkdir") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: mkdir <DIRECTORY_NAME>");
+            }
+            fileSystem.makeDirectory(tokens[1]);
+            return;
+        }
+
+        if (tokens[0] == "cd") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: cd <DIRECTORY_ADDRESS>");
+            }
+            fileSystem.changeDirectory(tokens[1]);
+            return;
+        }
+
+        if (tokens[0] == "ls") {
+            if (tokens.size() != 1) {
+                throw runtime_error("usage: ls");
+            }
+            vector<string> names = fileSystem.listCurrentDirectory();
+            for (int i = 0; i < (int)names.size(); i++) {
+                cout << names[i] << endl;
+            }
+            return;
+        }
+
+        if (tokens[0] == "touch") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: touch <FILE_NAME>");
+            }
+            fileSystem.touchFile(tokens[1]);
+            return;
+        }
+
+        if (tokens[0] == "echo") {
+            executeEcho(tokens);
+            return;
+        }
+
+        if (tokens[0] == "cat") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: cat <FILE_NAME>");
+            }
+            vector<string> lines = fileSystem.readFile(tokens[1]);
+            for (int i = 0; i < (int)lines.size(); i++) {
+                cout << lines[i] << endl;
+            }
+            return;
+        }
+
+        if (tokens[0] == "rm") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: rm <FILE_NAME>");
+            }
+            fileSystem.removeFile(tokens[1]);
+            return;
+        }
+
+        throw runtime_error("unknown command: " + tokens[0]);
+    }
+};
+
+int main() {
+    CommandProcessor commandProcessor;
+    string line;
+
+    while (true) {
+        cout << "$ ";
+        if (!getline(cin, line)) {
+            break;
+        }
+
+        try {
+            commandProcessor.executeLine(line);
+        } catch (const runtime_error& error) {
+            if (string(error.what()) == "__EXIT__") {
+                break;
+            }
+            cout << "Error: " << error.what() << endl;
+        } catch (...) {
+            cout << "Error: an unexpected error occurred" << endl;
+        }
+    }
+
+    return 0;
+}
