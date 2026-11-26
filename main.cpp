@@ -538,6 +538,122 @@ public:
 };
 
 // ============================================================
+// 2) Git data classes
+// ============================================================
+
+class Commit {
+public:
+    int id;
+    int parent1;
+    int parent2;
+    string message;
+    string authorName;
+    string authorEmail;
+    time_t timestamp;
+    vector<FileSnapshot> snapshot;
+
+    Commit() {
+        id = 0;
+        parent1 = 0;
+        parent2 = 0;
+        timestamp = 0;
+    }
+};
+
+class Branch {
+public:
+    string name;
+    int commitId;
+
+    Branch() {
+        commitId = 0;
+    }
+
+    Branch(const string& branchName, int id) {
+        name = branchName;
+        commitId = id;
+    }
+};
+
+class Repository {
+public:
+    string rootPath;
+    vector<FileSnapshot> staging;
+    vector<Commit> commits;
+    vector<Branch> branches;
+
+    string currentBranch;
+    bool detached;
+    int detachedCommitId;
+    int nextCommitId;
+
+    bool mergeInProgress;
+    string mergeTargetBranch;
+    string mergeCurrentBranch;
+    int mergeParentId;
+    vector<string> unresolvedConflicts;
+
+    Repository() {
+        detached = false;
+        detachedCommitId = 0;
+        nextCommitId = 1;
+        mergeInProgress = false;
+        mergeParentId = 0;
+    }
+
+    int findBranchIndex(const string& branchName) const {
+        for (int i = 0; i < (int)branches.size(); i++) {
+            if (branches[i].name == branchName) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    int findCommitIndex(int commitId) const {
+        for (int i = 0; i < (int)commits.size(); i++) {
+            if (commits[i].id == commitId) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    int getHeadId() const {
+        if (detached) {
+            return detachedCommitId;
+        }
+        int index = findBranchIndex(currentBranch);
+        if (index == -1) {
+            return 0;
+        }
+        return branches[index].commitId;
+    }
+};
+
+class StatusInfo {
+public:
+    vector<string> stagedNew;
+    vector<string> stagedModified;
+    vector<string> stagedDeleted;
+    vector<string> modifiedNotStaged;
+    vector<string> deletedNotStaged;
+    vector<string> untracked;
+
+    bool hasStagedChanges() const {
+        return stagedNew.size() > 0 || stagedModified.size() > 0 || stagedDeleted.size() > 0;
+    }
+
+    bool hasModifiedChanges() const {
+        return modifiedNotStaged.size() > 0 || deletedNotStaged.size() > 0;
+    }
+
+    bool isDirtyForCheckoutOrMerge() const {
+        return hasStagedChanges() || hasModifiedChanges();
+    }
+};
+
+// ============================================================
 // 5) Command parser and shell commands
 // ============================================================
 
