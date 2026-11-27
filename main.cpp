@@ -654,6 +654,146 @@ public:
 };
 
 // ============================================================
+// 3) Snapshot helper functions
+// ============================================================
+
+int findSnapshotIndex(const vector<FileSnapshot>& snapshot, const string& path) {
+    for (int i = 0; i < (int)snapshot.size(); i++) {
+        if (snapshot[i].path == path) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool snapshotContains(const vector<FileSnapshot>& snapshot, const string& path) {
+    return findSnapshotIndex(snapshot, path) != -1;
+}
+
+vector<string> getSnapshotLines(const vector<FileSnapshot>& snapshot, const string& path) {
+    int index = findSnapshotIndex(snapshot, path);
+    if (index == -1) {
+        return vector<string>();
+    }
+    return snapshot[index].lines;
+}
+
+void setSnapshotFile(vector<FileSnapshot>& snapshot,
+                     const string& path,
+                     const vector<string>& lines) {
+    int index = findSnapshotIndex(snapshot, path);
+    if (index == -1) {
+        snapshot.push_back(FileSnapshot(path, lines));
+    } else {
+        snapshot[index].lines = lines;
+    }
+    sort(snapshot.begin(), snapshot.end(), FileSystem::snapshotPathLess);
+}
+
+void removeSnapshotFile(vector<FileSnapshot>& snapshot, const string& path) {
+    int index = findSnapshotIndex(snapshot, path);
+    if (index != -1) {
+        snapshot.erase(snapshot.begin() + index);
+    }
+}
+
+bool snapshotsEqual(const vector<FileSnapshot>& first, const vector<FileSnapshot>& second) {
+    if (first.size() != second.size()) {
+        return false;
+    }
+
+    for (int i = 0; i < (int)first.size(); i++) {
+        int index = findSnapshotIndex(second, first[i].path);
+        if (index == -1 || first[i].lines != second[index].lines) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isNumericName(const string& name) {
+    if (name == "") {
+        return false;
+    }
+    for (int i = 0; i < (int)name.size(); i++) {
+        if (name[i] < '0' || name[i] > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+int parseCommitId(const string& text) {
+    if (!isNumericName(text)) {
+        throw runtime_error("invalid commit ID");
+    }
+
+    int value = 0;
+    for (int i = 0; i < (int)text.size(); i++) {
+        int digit = text[i] - '0';
+        if (value > (numeric_limits<int>::max() - digit) / 10) {
+            throw runtime_error("commit ID is out of range");
+        }
+        value = value * 10 + digit;
+    }
+    return value;
+}
+
+bool isPathInside(const string& path, const string& rootPath) {
+    if (rootPath == "/") {
+        return true;
+    }
+    if (path == rootPath) {
+        return true;
+    }
+    if (path.size() <= rootPath.size()) {
+        return false;
+    }
+    if (path.compare(0, rootPath.size(), rootPath) != 0) {
+        return false;
+    }
+    return path[rootPath.size()] == '/';
+}
+
+string relativeToRoot(const string& absolutePath, const string& rootPath) {
+    if (!isPathInside(absolutePath, rootPath)) {
+        throw runtime_error("current directory is outside the repository");
+    }
+    if (absolutePath == rootPath) {
+        return "";
+    }
+    if (rootPath == "/") {
+        return absolutePath.substr(1);
+    }
+    return absolutePath.substr(rootPath.size() + 1);
+}
+
+bool isSameOrDescendantPath(const string& path, const string& parentPath) {
+    if (path == parentPath) {
+        return true;
+    }
+    if (parentPath.empty() || path.size() <= parentPath.size()) {
+        return false;
+    }
+    return path.compare(0, parentPath.size(), parentPath) == 0 &&
+           path[parentPath.size()] == '/';
+}
+
+bool pathsOverlap(const string& first, const string& second) {
+    return isSameOrDescendantPath(first, second) ||
+           isSameOrDescendantPath(second, first);
+}
+
+vector<string> absolutePartsForSnapshotPath(const string& rootPath, const string& relativePath) {
+    vector<string> result = FileSystem::splitPath(rootPath);
+    vector<string> fileParts = FileSystem::splitPath(relativePath);
+    for (int i = 0; i < (int)fileParts.size(); i++) {
+        result.push_back(fileParts[i]);
+    }
+    return result;
+}
+
+// ============================================================
 // 5) Command parser and shell commands
 // ============================================================
 
