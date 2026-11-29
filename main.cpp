@@ -794,6 +794,180 @@ vector<string> absolutePartsForSnapshotPath(const string& rootPath, const string
 }
 
 // ============================================================
+// 4) Git engine
+// ============================================================
+
+class GitEngine {
+private:
+    vector<Repository> repositories;
+    string configuredUserName;
+    string configuredUserEmail;
+
+    Repository* getCurrentRepository(FileSystem& fileSystem) {
+        string current = fileSystem.getCurrentPath();
+        for (int i = 0; i < (int)repositories.size(); i++) {
+            if (isPathInside(current, repositories[i].rootPath)) {
+                return &repositories[i];
+            }
+        }
+        return NULL;
+    }
+
+    const Repository* getCurrentRepository(const FileSystem& fileSystem) const {
+        string current = fileSystem.getCurrentPath();
+        for (int i = 0; i < (int)repositories.size(); i++) {
+            if (isPathInside(current, repositories[i].rootPath)) {
+                return &repositories[i];
+            }
+        }
+        return NULL;
+    }
+
+    vector<FileSnapshot> getHeadSnapshot(const Repository& repository) const {
+        int headId = repository.getHeadId();
+        if (headId == 0) {
+            return vector<FileSnapshot>();
+        }
+
+        int commitIndex = repository.findCommitIndex(headId);
+        if (commitIndex == -1) {
+            throw runtime_error("HEAD points to an unknown commit");
+        }
+        return repository.commits[commitIndex].snapshot;
+    }
+
+    const Commit* getCommit(const Repository& repository, int commitId) const {
+        int index = repository.findCommitIndex(commitId);
+        if (index == -1) {
+            return NULL;
+        }
+        return &repository.commits[index];
+    }
+
+    Commit* getCommit(Repository& repository, int commitId) {
+        int index = repository.findCommitIndex(commitId);
+        if (index == -1) {
+            return NULL;
+        }
+        return &repository.commits[index];
+    }
+
+    StatusInfo calculateStatus(const Repository& repository, const FileSystem& fileSystem) const {
+        StatusInfo status;
+        vector<FileSnapshot> head = getHeadSnapshot(repository);
+
+        // Compare Staging Area with HEAD.
+        for (int i = 0; i < (int)repository.staging.size(); i++) {
+            const FileSnapshot& stagedFile = repository.staging[i];
+            int headIndex = findSnapshotIndex(head, stagedFile.path);
+
+            if (headIndex == -1) {
+                status.stagedNew.push_back(stagedFile.path);
+            } else if (head[headIndex].lines != stagedFile.lines) {
+                status.stagedModified.push_back(stagedFile.path);
+            }
+        }
+
+        for (int i = 0; i < (int)head.size(); i++) {
+            if (!snapshotContains(repository.staging, head[i].path)) {
+                status.stagedDeleted.push_back(head[i].path);
+            }
+        }
+
+        // Compare Working Directory with Staging Area.
+        for (int i = 0; i < (int)repository.staging.size(); i++) {
+            vector<string> absoluteParts = absolutePartsForSnapshotPath(repository.rootPath,
+                                                                          repository.staging[i].path);
+            if (!fileSystem.fileExistsAbsolute(absoluteParts)) {
+                status.deletedNotStaged.push_back(repository.staging[i].path);
+            } else {
+                vector<string> workingLines = fileSystem.readFileAbsolute(absoluteParts);
+                if (workingLines != repository.staging[i].lines) {
+                    status.modifiedNotStaged.push_back(repository.staging[i].path);
+                }
+            }
+        }
+
+        // Any Working Directory file not present in Staging is untracked.
+        vector<string> rootParts = FileSystem::splitPath(repository.rootPath);
+        vector<FileSnapshot> workingFiles = fileSystem.collectFilesUnder(rootParts, "");
+        for (int i = 0; i < (int)workingFiles.size(); i++) {
+            if (!snapshotContains(repository.staging, workingFiles[i].path)) {
+                status.untracked.push_back(workingFiles[i].path);
+            }
+        }
+
+        sort(status.stagedNew.begin(), status.stagedNew.end());
+        sort(status.stagedModified.begin(), status.stagedModified.end());
+        sort(status.stagedDeleted.begin(), status.stagedDeleted.end());
+        sort(status.modifiedNotStaged.begin(), status.modifiedNotStaged.end());
+        sort(status.deletedNotStaged.begin(), status.deletedNotStaged.end());
+        sort(status.untracked.begin(), status.untracked.end());
+        return status;
+    }
+
+public:
+    GitEngine() {
+        configuredUserName = "";
+        configuredUserEmail = "";
+    }
+
+    void execute(const vector<string>& tokens, FileSystem& fileSystem) {
+        if (tokens.size() < 2 || tokens[0] != "git") {
+            throw runtime_error("invalid git command");
+        }
+
+        string command = tokens[1];
+
+        if (command == "config") {
+            if (tokens.size() != 4) {
+                throw runtime_error("usage: git config user.name|user.email \"VALUE\"");
+            }
+            if (tokens[2] == "user.name") {
+                configuredUserName = tokens[3];
+                cout << "User name set" << endl;
+            } else if (tokens[2] == "user.email") {
+                configuredUserEmail = tokens[3];
+                cout << "User email set" << endl;
+            } else {
+                throw runtime_error("unsupported config key: " + tokens[2]);
+            }
+            return;
+        }
+
+        if (command == "init") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: git init");
+            }
+
+            string currentPath = fileSystem.getCurrentPath();
+            for (int i = 0; i < (int)repositories.size(); i++) {
+                if (isPathInside(currentPath, repositories[i].rootPath) ||
+                    isPathInside(repositories[i].rootPath, currentPath)) {
+                    throw runtime_error("cannot initialize a nested or overlapping repository");
+                }
+            }
+
+            Repository repository;
+            repository.rootPath = currentPath;
+            repository.currentBranch = "main";
+            repository.detached = false;
+            repository.branches.push_back(Branch("main", 0));
+            repositories.push_back(repository);
+            cout << "Initialized empty Git repository in " << currentPath << endl;
+            return;
+        }
+
+        Repository* repository = getCurrentRepository(fileSystem);
+        if (repository == NULL) {
+            throw runtime_error("not a git repository (or any of the parent directories)");
+        }
+
+        throw runtime_error("unknown git command: " + command);
+    }
+};
+
+// ============================================================
 // 5) Command parser and shell commands
 // ============================================================
 
@@ -861,6 +1035,7 @@ vector<string> tokenize(const string& line) {
 class CommandProcessor {
 private:
     FileSystem fileSystem;
+    GitEngine gitEngine;
 
     void executeEcho(const vector<string>& tokens) {
         if (tokens.size() != 4 || (tokens[2] != ">" && tokens[2] != ">>")) {
@@ -952,6 +1127,11 @@ public:
                 throw runtime_error("usage: rm <FILE_NAME>");
             }
             fileSystem.removeFile(tokens[1]);
+            return;
+        }
+
+        if (tokens[0] == "git") {
+            gitEngine.execute(tokens, fileSystem);
             return;
         }
 
