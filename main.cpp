@@ -906,6 +906,55 @@ private:
         return status;
     }
 
+    void printStatus(const Repository& repository, const FileSystem& fileSystem) const {
+        StatusInfo status = calculateStatus(repository, fileSystem);
+
+        if (repository.detached) {
+            cout << "HEAD detached at " << repository.detachedCommitId << endl;
+        } else {
+            cout << "On branch " << repository.currentBranch << endl;
+        }
+
+        bool printedSection = false;
+
+        if (status.hasStagedChanges()) {
+            cout << endl << "Staged changes:" << endl;
+            for (int i = 0; i < (int)status.stagedNew.size(); i++) {
+                cout << "    new file: " << status.stagedNew[i] << endl;
+            }
+            for (int i = 0; i < (int)status.stagedModified.size(); i++) {
+                cout << "    modified: " << status.stagedModified[i] << endl;
+            }
+            for (int i = 0; i < (int)status.stagedDeleted.size(); i++) {
+                cout << "    deleted: " << status.stagedDeleted[i] << endl;
+            }
+            printedSection = true;
+        }
+
+        if (status.hasModifiedChanges()) {
+            cout << endl << "Modified (not staged):" << endl;
+            for (int i = 0; i < (int)status.modifiedNotStaged.size(); i++) {
+                cout << "    modified: " << status.modifiedNotStaged[i] << endl;
+            }
+            for (int i = 0; i < (int)status.deletedNotStaged.size(); i++) {
+                cout << "    deleted: " << status.deletedNotStaged[i] << endl;
+            }
+            printedSection = true;
+        }
+
+        if (status.untracked.size() > 0) {
+            cout << endl << "Untracked files:" << endl;
+            for (int i = 0; i < (int)status.untracked.size(); i++) {
+                cout << "    " << status.untracked[i] << endl;
+            }
+            printedSection = true;
+        }
+
+        if (!printedSection) {
+            cout << endl << "nothing to commit, working tree clean" << endl;
+        }
+    }
+
 public:
     GitEngine() {
         configuredUserName = "";
@@ -961,6 +1010,14 @@ public:
         Repository* repository = getCurrentRepository(fileSystem);
         if (repository == NULL) {
             throw runtime_error("not a git repository (or any of the parent directories)");
+        }
+
+        if (command == "status") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: git status");
+            }
+            printStatus(*repository, fileSystem);
+            return;
         }
 
         throw runtime_error("unknown git command: " + command);
