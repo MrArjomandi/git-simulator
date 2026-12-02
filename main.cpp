@@ -955,6 +955,131 @@ private:
         }
     }
 
+    void requireNoMergeInProgress(const Repository& repository) const {
+        if (repository.mergeInProgress) {
+            throw runtime_error("a merge is already in progress; resolve conflicts and commit first");
+        }
+    }
+
+    void requireCommitIdentity() const {
+        if (configuredUserName == "" || configuredUserEmail == "") {
+            throw runtime_error("user.name and user.email must be configured before committing");
+        }
+    }
+
+    void removeResolvedConflict(Repository& repository, const string& path) {
+        int index = -1;
+        for (int i = 0; i < (int)repository.unresolvedConflicts.size(); i++) {
+            if (repository.unresolvedConflicts[i] == path) {
+                index = i;
+                break;
+            }
+        }
+        if (index != -1) {
+            repository.unresolvedConflicts.erase(repository.unresolvedConflicts.begin() + index);
+        }
+    }
+
+    bool pathIsInsideDirectory(const string& filePath, const string& directoryPrefix) const {
+        if (directoryPrefix == "") {
+            return true;
+        }
+        if (filePath == directoryPrefix) {
+            return true;
+        }
+        if (filePath.size() <= directoryPrefix.size()) {
+            return false;
+        }
+        return filePath.compare(0, directoryPrefix.size(), directoryPrefix) == 0 &&
+               filePath[directoryPrefix.size()] == '/';
+    }
+
+    void addOneFile(Repository& repository, FileSystem& fileSystem, const string& fileName) {
+        if (!FileSystem::isValidName(fileName)) {
+            throw runtime_error("git add expects a file name in the current directory");
+        }
+
+        vector<string> absoluteParts = fileSystem.getCurrentPathParts();
+        absoluteParts.push_back(fileName);
+        string currentAbsolute = fileSystem.getCurrentPath();
+        string relativeDirectory = relativeToRoot(currentAbsolute, repository.rootPath);
+        string relativeFilePath = relativeDirectory;
+        if (relativeFilePath != "") {
+            relativeFilePath += "/";
+        }
+        relativeFilePath += fileName;
+
+        if (fileSystem.fileExistsAbsolute(absoluteParts)) {
+            vector<string> lines = fileSystem.readFileAbsolute(absoluteParts);
+            setSnapshotFile(repository.staging, relativeFilePath, lines);
+        } else {
+            vector<FileSnapshot> head = getHeadSnapshot(repository);
+            bool isUnresolvedConflict =
+                find(repository.unresolvedConflicts.begin(),
+                     repository.unresolvedConflicts.end(),
+                     relativeFilePath) != repository.unresolvedConflicts.end();
+
+            if (!snapshotContains(repository.staging, relativeFilePath) &&
+                !snapshotContains(head, relativeFilePath) &&
+                !isUnresolvedConflict) {
+                throw runtime_error("file is neither in the working directory nor tracked: " + fileName);
+            }
+            // This also supports resolving a delete/modify conflict by choosing
+            // deletion when the current branch had already deleted the file.
+            removeSnapshotFile(repository.staging, relativeFilePath);
+        }
+
+        removeResolvedConflict(repository, relativeFilePath);
+    }
+
+    void addCurrentDirectory(Repository& repository, FileSystem& fileSystem) {
+        string currentAbsolute = fileSystem.getCurrentPath();
+        string currentPrefix = relativeToRoot(currentAbsolute, repository.rootPath);
+        vector<string> currentParts = fileSystem.getCurrentPathParts();
+        vector<FileSnapshot> files = fileSystem.collectFilesUnder(currentParts, currentPrefix);
+
+        // Stage all existing files in this directory and its subdirectories.
+        for (int i = 0; i < (int)files.size(); i++) {
+            setSnapshotFile(repository.staging, files[i].path, files[i].lines);
+            removeResolvedConflict(repository, files[i].path);
+        }
+
+        // Stage deletions for tracked files that disappeared inside this directory.
+        vector<string> pathsToRemove;
+        for (int i = 0; i < (int)repository.staging.size(); i++) {
+            if (pathIsInsideDirectory(repository.staging[i].path, currentPrefix) &&
+                !snapshotContains(files, repository.staging[i].path)) {
+                pathsToRemove.push_back(repository.staging[i].path);
+            }
+        }
+
+        vector<FileSnapshot> head = getHeadSnapshot(repository);
+        for (int i = 0; i < (int)head.size(); i++) {
+            if (pathIsInsideDirectory(head[i].path, currentPrefix) &&
+                !snapshotContains(files, head[i].path) &&
+                !snapshotContains(repository.staging, head[i].path)) {
+                // A previously staged deletion remains deleted.
+                pathsToRemove.push_back(head[i].path);
+            }
+        }
+
+        for (int i = 0; i < (int)pathsToRemove.size(); i++) {
+            removeSnapshotFile(repository.staging, pathsToRemove[i]);
+            removeResolvedConflict(repository, pathsToRemove[i]);
+        }
+
+        // A conflict file can be resolved by staging its current content.
+        vector<string> conflictsToResolve;
+        for (int i = 0; i < (int)repository.unresolvedConflicts.size(); i++) {
+            if (pathIsInsideDirectory(repository.unresolvedConflicts[i], currentPrefix)) {
+                conflictsToResolve.push_back(repository.unresolvedConflicts[i]);
+            }
+        }
+        for (int i = 0; i < (int)conflictsToResolve.size(); i++) {
+            removeResolvedConflict(repository, conflictsToResolve[i]);
+        }
+    }
+
 public:
     GitEngine() {
         configuredUserName = "";
@@ -1010,6 +1135,18 @@ public:
         Repository* repository = getCurrentRepository(fileSystem);
         if (repository == NULL) {
             throw runtime_error("not a git repository (or any of the parent directories)");
+        }
+
+        if (command == "add") {
+            if (tokens.size() != 3) {
+                throw runtime_error("usage: git add <FILE_NAME|.>");
+            }
+            if (tokens[2] == ".") {
+                addCurrentDirectory(*repository, fileSystem);
+            } else {
+                addOneFile(*repository, fileSystem, tokens[2]);
+            }
+            return;
         }
 
         if (command == "status") {
