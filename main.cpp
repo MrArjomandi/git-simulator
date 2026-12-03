@@ -1080,6 +1080,33 @@ private:
         }
     }
 
+    void resetOneFile(Repository& repository, FileSystem& fileSystem, const string& fileName) {
+        if (!FileSystem::isValidName(fileName)) {
+            throw runtime_error("git reset expects a file name in the current directory");
+        }
+
+        string relativeDirectory = relativeToRoot(fileSystem.getCurrentPath(), repository.rootPath);
+        string relativeFilePath = relativeDirectory;
+        if (relativeFilePath != "") {
+            relativeFilePath += "/";
+        }
+        relativeFilePath += fileName;
+
+        vector<FileSnapshot> head = getHeadSnapshot(repository);
+        int headIndex = findSnapshotIndex(head, relativeFilePath);
+        bool existsInStage = snapshotContains(repository.staging, relativeFilePath);
+
+        if (headIndex == -1 && !existsInStage) {
+            throw runtime_error("file is not tracked or staged: " + fileName);
+        }
+
+        if (headIndex == -1) {
+            removeSnapshotFile(repository.staging, relativeFilePath);
+        } else {
+            setSnapshotFile(repository.staging, relativeFilePath, head[headIndex].lines);
+        }
+    }
+
 public:
     GitEngine() {
         configuredUserName = "";
@@ -1146,6 +1173,14 @@ public:
             } else {
                 addOneFile(*repository, fileSystem, tokens[2]);
             }
+            return;
+        }
+
+        if (command == "reset") {
+            if (tokens.size() != 3) {
+                throw runtime_error("usage: git reset <FILE_NAME>");
+            }
+            resetOneFile(*repository, fileSystem, tokens[2]);
             return;
         }
 
