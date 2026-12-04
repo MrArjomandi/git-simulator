@@ -1107,6 +1107,68 @@ private:
         }
     }
 
+    void createCommit(Repository& repository, const string& message) {
+        requireCommitIdentity();
+
+        if (repository.detached) {
+            throw runtime_error("cannot commit while HEAD is detached; checkout a branch first");
+        }
+
+        if (repository.mergeInProgress && repository.unresolvedConflicts.size() > 0) {
+            throw runtime_error("cannot commit: unresolved merge conflicts remain");
+        }
+
+        vector<FileSnapshot> head = getHeadSnapshot(repository);
+        bool hasChanges = !snapshotsEqual(repository.staging, head);
+
+        // A completed merge is a graph change as well as a possible content
+        // change. It must produce a two-parent commit even when the selected
+        // resolution leaves the first parent's snapshot unchanged.
+        if (!hasChanges && !repository.mergeInProgress) {
+            throw runtime_error("NO_COMMIT");
+        }
+
+        int branchIndex = repository.findBranchIndex(repository.currentBranch);
+        if (branchIndex == -1) {
+            throw runtime_error("current branch does not exist");
+        }
+
+        int parent1 = repository.getHeadId();
+        int parent2 = 0;
+        if (repository.mergeInProgress) {
+            parent2 = repository.mergeParentId;
+            if (parent2 == 0) {
+                throw runtime_error("invalid merge state: second parent is missing");
+            }
+        }
+
+        Commit newCommit;
+        newCommit.id = repository.nextCommitId;
+        newCommit.parent1 = parent1;
+        newCommit.parent2 = parent2;
+        newCommit.message = message;
+        newCommit.authorName = configuredUserName;
+        newCommit.authorEmail = configuredUserEmail;
+        newCommit.timestamp = time(NULL);
+        newCommit.snapshot = repository.staging;
+        sort(newCommit.snapshot.begin(), newCommit.snapshot.end(), FileSystem::snapshotPathLess);
+
+        repository.commits.push_back(newCommit);
+        repository.nextCommitId++;
+        repository.branches[branchIndex].commitId = newCommit.id;
+
+        cout << "[" << repository.currentBranch << " " << newCommit.id << "] "
+             << newCommit.message << endl;
+
+        if (repository.mergeInProgress) {
+            repository.mergeInProgress = false;
+            repository.mergeTargetBranch = "";
+            repository.mergeCurrentBranch = "";
+            repository.mergeParentId = 0;
+            repository.unresolvedConflicts.clear();
+        }
+    }
+
 public:
     GitEngine() {
         configuredUserName = "";
@@ -1181,6 +1243,28 @@ public:
                 throw runtime_error("usage: git reset <FILE_NAME>");
             }
             resetOneFile(*repository, fileSystem, tokens[2]);
+            return;
+        }
+
+        if (command == "commit") {
+            if (tokens.size() != 4 || tokens[2] != "-m") {
+                throw runtime_error("usage: git commit -m \"MESSAGE\"");
+            }
+
+            try {
+                createCommit(*repository, tokens[3]);
+            } catch (const runtime_error& error) {
+                if (string(error.what()) == "NO_COMMIT") {
+                    StatusInfo status = calculateStatus(*repository, fileSystem);
+                    if (!status.hasModifiedChanges() && status.untracked.size() == 0) {
+                        cout << "nothing to commit, working tree clean" << endl;
+                    } else {
+                        cout << "no changes added to commit" << endl;
+                    }
+                } else {
+                    throw;
+                }
+            }
             return;
         }
 
