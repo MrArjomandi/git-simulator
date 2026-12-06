@@ -1169,6 +1169,168 @@ private:
         }
     }
 
+    void printLog(const Repository& repository) const {
+        int headId = repository.getHeadId();
+        if (headId == 0) {
+            throw runtime_error("no commits yet");
+        }
+
+        vector<int> reachable;
+        vector<int> pending;
+        pending.push_back(headId);
+
+        while (pending.size() > 0) {
+            int currentId = pending.back();
+            pending.pop_back();
+
+            bool alreadySeen = false;
+            for (int i = 0; i < (int)reachable.size(); i++) {
+                if (reachable[i] == currentId) {
+                    alreadySeen = true;
+                    break;
+                }
+            }
+            if (alreadySeen || currentId == 0) {
+                continue;
+            }
+
+            const Commit* commit = getCommit(repository, currentId);
+            if (commit == NULL) {
+                continue;
+            }
+
+            reachable.push_back(currentId);
+            if (commit->parent1 != 0) {
+                pending.push_back(commit->parent1);
+            }
+            if (commit->parent2 != 0) {
+                pending.push_back(commit->parent2);
+            }
+        }
+
+        sort(reachable.begin(), reachable.end());
+        reverse(reachable.begin(), reachable.end());
+
+        for (int i = 0; i < (int)reachable.size(); i++) {
+            const Commit* commit = getCommit(repository, reachable[i]);
+            if (commit == NULL) {
+                continue;
+            }
+
+            tm* localTime = localtime(&commit->timestamp);
+            cout << "commit " << commit->id << endl;
+            cout << "Author: " << commit->authorName << " <" << commit->authorEmail << ">" << endl;
+            cout << "Date:   ";
+            if (localTime != NULL) {
+                cout << put_time(localTime, "%Y-%m-%d %H:%M:%S");
+            } else {
+                cout << "unknown";
+            }
+            cout << endl << endl;
+            cout << "    " << commit->message << endl;
+
+            if (i + 1 < (int)reachable.size()) {
+                cout << endl;
+            }
+        }
+    }
+
+    vector<int> getAncestors(const Repository& repository, int startId) const {
+        vector<int> result;
+        vector<int> pending;
+        if (startId != 0) {
+            pending.push_back(startId);
+        }
+
+        while (pending.size() > 0) {
+            int currentId = pending.back();
+            pending.pop_back();
+
+            bool seen = false;
+            for (int i = 0; i < (int)result.size(); i++) {
+                if (result[i] == currentId) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (seen || currentId == 0) {
+                continue;
+            }
+
+            const Commit* commit = getCommit(repository, currentId);
+            if (commit == NULL) {
+                continue;
+            }
+
+            result.push_back(currentId);
+            if (commit->parent1 != 0) {
+                pending.push_back(commit->parent1);
+            }
+            if (commit->parent2 != 0) {
+                pending.push_back(commit->parent2);
+            }
+        }
+        return result;
+    }
+
+    bool isAncestor(const Repository& repository, int ancestorId, int descendantId) const {
+        if (ancestorId == 0) {
+            return true;
+        }
+        if (descendantId == 0) {
+            return false;
+        }
+        vector<int> ancestors = getAncestors(repository, descendantId);
+        for (int i = 0; i < (int)ancestors.size(); i++) {
+            if (ancestors[i] == ancestorId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int findCommonAncestor(const Repository& repository, int firstId, int secondId) const {
+        vector<int> firstAncestors = getAncestors(repository, firstId);
+        vector<int> secondAncestors = getAncestors(repository, secondId);
+
+        int best = 0;
+        for (int i = 0; i < (int)firstAncestors.size(); i++) {
+            for (int j = 0; j < (int)secondAncestors.size(); j++) {
+                if (firstAncestors[i] == secondAncestors[j] && firstAncestors[i] > best) {
+                    best = firstAncestors[i];
+                }
+            }
+        }
+        return best;
+    }
+
+    vector<FileSnapshot> getSnapshotById(const Repository& repository, int id) const {
+        if (id == 0) {
+            return vector<FileSnapshot>();
+        }
+        const Commit* commit = getCommit(repository, id);
+        if (commit == NULL) {
+            throw runtime_error("commit does not exist");
+        }
+        return commit->snapshot;
+    }
+
+    void validateSnapshotPaths(const vector<FileSnapshot>& snapshot) const {
+        for (int i = 0; i < (int)snapshot.size(); i++) {
+            if (snapshot[i].path.empty()) {
+                throw runtime_error("invalid snapshot: empty file path");
+            }
+            for (int j = i + 1; j < (int)snapshot.size(); j++) {
+                if (snapshot[i].path == snapshot[j].path) {
+                    throw runtime_error("invalid snapshot: duplicate file path " + snapshot[i].path);
+                }
+                if (pathsOverlap(snapshot[i].path, snapshot[j].path)) {
+                    throw runtime_error("invalid snapshot: file and directory paths overlap");
+                }
+            }
+        }
+    }
+
 public:
     GitEngine() {
         configuredUserName = "";
@@ -1273,6 +1435,14 @@ public:
                 throw runtime_error("usage: git status");
             }
             printStatus(*repository, fileSystem);
+            return;
+        }
+
+        if (command == "log") {
+            if (tokens.size() != 2) {
+                throw runtime_error("usage: git log");
+            }
+            printLog(*repository);
             return;
         }
 
