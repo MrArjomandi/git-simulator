@@ -1,0 +1,16 @@
+git config user.name "Sajad"
+git config user.email "sajad@example.com"
+mkdir project
+cd project
+git init
+touch readme.txt
+echo "Git simulator" > readme.txt
+git status
+git add readme.txt
+git commit -m "create project readme"
+echo "first update" >> readme.txt
+git status
+git add readme.txt
+git commit -m "append first update"
+git log
+exit
