@@ -1446,6 +1446,56 @@ public:
             return;
         }
 
+        if (command == "diff") {
+            if (tokens.size() != 3) {
+                throw runtime_error("usage: git diff <FILE_NAME>");
+            }
+            if (!FileSystem::isValidName(tokens[2])) {
+                throw runtime_error("git diff expects a file name in the current directory");
+            }
+
+            string relativeDirectory = relativeToRoot(fileSystem.getCurrentPath(), repository->rootPath);
+            string relativeFilePath = relativeDirectory;
+            if (relativeFilePath != "") {
+                relativeFilePath += "/";
+            }
+            relativeFilePath += tokens[2];
+
+            int stageIndex = findSnapshotIndex(repository->staging, relativeFilePath);
+            if (stageIndex == -1) {
+                throw runtime_error("file is untracked or not present in Staging: " + tokens[2]);
+            }
+
+            vector<string> absoluteParts = fileSystem.getCurrentPathParts();
+            absoluteParts.push_back(tokens[2]);
+            if (!fileSystem.fileExistsAbsolute(absoluteParts)) {
+                throw runtime_error("file does not exist: " + tokens[2]);
+            }
+
+            vector<string> oldLines = repository->staging[stageIndex].lines;
+            vector<string> newLines = fileSystem.readFileAbsolute(absoluteParts);
+            int maximum = (int)oldLines.size();
+            if ((int)newLines.size() > maximum) {
+                maximum = (int)newLines.size();
+            }
+
+            for (int i = 0; i < maximum; i++) {
+                bool oldExists = i < (int)oldLines.size();
+                bool newExists = i < (int)newLines.size();
+                if (oldExists && newExists && oldLines[i] == newLines[i]) {
+                    continue;
+                }
+                cout << "Line " << (i + 1) << ":" << endl;
+                if (oldExists) {
+                    cout << "- " << oldLines[i] << endl;
+                }
+                if (newExists) {
+                    cout << "+ " << newLines[i] << endl;
+                }
+            }
+            return;
+        }
+
         throw runtime_error("unknown git command: " + command);
     }
 };
