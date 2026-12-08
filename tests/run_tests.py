@@ -83,6 +83,15 @@ def build_cases() -> List[Tuple[str, str]]:
         ["Error: not a git repository", "Initialized empty Git repository in /", "Error: cannot initialize a nested or overlapping repository", "/"],
     ))
 
+    cases.append(case(
+        "diff_line_changes_and_untracked_diff_error",
+        base_commands() + [
+            "git init", 'echo "first" > a.txt', 'echo "second" >> a.txt', "git add .", 'git commit -m "base"',
+            'echo "changed" > a.txt', 'echo "new line" >> a.txt', "git diff a.txt", 'echo "untracked" > b.txt', "git diff b.txt",
+        ],
+        ["Line 1:", "- first", "+ changed", "Line 2:", "+ new line", "Error: file is untracked or not present in Staging: b.txt"],
+    ))
+
     return cases
 
 
