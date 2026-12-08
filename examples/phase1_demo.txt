@@ -9,6 +9,7 @@ git status
 git add readme.txt
 git commit -m "create project readme"
 echo "first update" >> readme.txt
+git diff readme.txt
 git status
 git add readme.txt
 git commit -m "append first update"
