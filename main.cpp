@@ -1446,6 +1446,56 @@ public:
             return;
         }
 
+        if (command == "branch") {
+            if (tokens.size() == 2) {
+                vector<string> names;
+                for (int i = 0; i < (int)repository->branches.size(); i++) {
+                    names.push_back(repository->branches[i].name);
+                }
+                sort(names.begin(), names.end());
+                for (int i = 0; i < (int)names.size(); i++) {
+                    if (!repository->detached && names[i] == repository->currentBranch) {
+                        cout << "* ";
+                    } else {
+                        cout << "  ";
+                    }
+                    cout << names[i] << endl;
+                }
+                return;
+            }
+
+            if (tokens.size() == 3) {
+                string branchName = tokens[2];
+                if (!FileSystem::isValidName(branchName) || isNumericName(branchName)) {
+                    throw runtime_error("invalid branch name");
+                }
+                if (repository->getHeadId() == 0) {
+                    throw runtime_error("cannot create a branch before the first commit");
+                }
+                if (repository->findBranchIndex(branchName) != -1) {
+                    throw runtime_error("branch already exists: " + branchName);
+                }
+                repository->branches.push_back(Branch(branchName, repository->getHeadId()));
+                return;
+            }
+
+            if (tokens.size() == 4 && tokens[2] == "-d") {
+                string branchName = tokens[3];
+                int index = repository->findBranchIndex(branchName);
+                if (index == -1) {
+                    throw runtime_error("branch does not exist: " + branchName);
+                }
+                if (!repository->detached && repository->currentBranch == branchName) {
+                    throw runtime_error("cannot delete the current branch");
+                }
+                repository->branches.erase(repository->branches.begin() + index);
+                cout << "Deleted branch " << branchName << endl;
+                return;
+            }
+
+            throw runtime_error("usage: git branch [NAME] | git branch -d NAME");
+        }
+
         if (command == "diff") {
             if (tokens.size() != 3) {
                 throw runtime_error("usage: git diff <FILE_NAME>");
