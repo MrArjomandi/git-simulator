@@ -955,6 +955,25 @@ private:
         }
     }
 
+    void requireCleanForSwitchOrMerge(const Repository& repository,
+                                      const FileSystem& fileSystem) const {
+        StatusInfo status = calculateStatus(repository, fileSystem);
+        if (status.isDirtyForCheckoutOrMerge()) {
+            throw runtime_error("you have uncommitted changes; commit or discard them first");
+        }
+    }
+
+    void requireCleanForMerge(const Repository& repository,
+                              const FileSystem& fileSystem) const {
+        StatusInfo status = calculateStatus(repository, fileSystem);
+        if (status.isDirtyForCheckoutOrMerge()) {
+            throw runtime_error("you have staged or modified changes; commit or discard them before merging");
+        }
+        // Untracked files are allowed when they do not overlap a path that the
+        // merge must create or replace. The path-safety check runs before any
+        // file-system mutation in mergeBranches.
+    }
+
     void requireNoMergeInProgress(const Repository& repository) const {
         if (repository.mergeInProgress) {
             throw runtime_error("a merge is already in progress; resolve conflicts and commit first");
@@ -1329,6 +1348,67 @@ private:
                 }
             }
         }
+    }
+
+    void ensureNoUntrackedOverwrite(const Repository& repository,
+                                    const FileSystem& fileSystem,
+                                    const vector<FileSnapshot>& destinationSnapshot) const {
+        vector<FileSnapshot> currentTracked = getHeadSnapshot(repository);
+        vector<string> rootParts = FileSystem::splitPath(repository.rootPath);
+        vector<FileSnapshot> workingFiles = fileSystem.collectFilesUnder(rootParts, "");
+
+        for (int j = 0; j < (int)destinationSnapshot.size(); j++) {
+            vector<string> destinationParts =
+                absolutePartsForSnapshotPath(repository.rootPath, destinationSnapshot[j].path);
+            if (fileSystem.pathContainsCurrentDirectory(destinationParts)) {
+                throw runtime_error("destination would replace the current working directory: " +
+                                    destinationSnapshot[j].path);
+            }
+        }
+
+        for (int i = 0; i < (int)workingFiles.size(); i++) {
+            if (snapshotContains(currentTracked, workingFiles[i].path)) {
+                continue;
+            }
+
+            for (int j = 0; j < (int)destinationSnapshot.size(); j++) {
+                if (pathsOverlap(workingFiles[i].path, destinationSnapshot[j].path)) {
+                    throw runtime_error("untracked file would be overwritten by destination path: " +
+                                        workingFiles[i].path);
+                }
+            }
+        }
+    }
+
+    void updateWorkingTreeFromSnapshot(Repository& repository,
+                                       FileSystem& fileSystem,
+                                       const vector<FileSnapshot>& destinationSnapshot) {
+        // Validate all possible path conflicts before changing the Working Directory.
+        validateSnapshotPaths(destinationSnapshot);
+        ensureNoUntrackedOverwrite(repository, fileSystem, destinationSnapshot);
+
+        vector<FileSnapshot> currentTracked = getHeadSnapshot(repository);
+
+        // Remove tracked files that do not exist in the destination snapshot.
+        // setFileAbsolute can then replace the empty directories left behind
+        // when a tracked directory tree becomes a file path (or vice versa).
+        for (int i = 0; i < (int)currentTracked.size(); i++) {
+            if (!snapshotContains(destinationSnapshot, currentTracked[i].path)) {
+                vector<string> absoluteParts = absolutePartsForSnapshotPath(repository.rootPath,
+                                                                              currentTracked[i].path);
+                fileSystem.removeFileAbsolute(absoluteParts);
+            }
+        }
+
+        // Restore all destination files after the preflight has succeeded.
+        for (int i = 0; i < (int)destinationSnapshot.size(); i++) {
+            vector<string> absoluteParts = absolutePartsForSnapshotPath(repository.rootPath,
+                                                                          destinationSnapshot[i].path);
+            fileSystem.setFileAbsolute(absoluteParts, destinationSnapshot[i].lines);
+        }
+
+        repository.staging = destinationSnapshot;
+        sort(repository.staging.begin(), repository.staging.end(), FileSystem::snapshotPathLess);
     }
 
 public:
