@@ -1411,6 +1411,53 @@ private:
         sort(repository.staging.begin(), repository.staging.end(), FileSystem::snapshotPathLess);
     }
 
+    void checkoutBranch(Repository& repository,
+                        FileSystem& fileSystem,
+                        const string& branchName) {
+        requireNoMergeInProgress(repository);
+        int branchIndex = repository.findBranchIndex(branchName);
+        if (branchIndex == -1) {
+            throw runtime_error("branch does not exist: " + branchName);
+        }
+
+        if (!repository.detached && repository.currentBranch == branchName) {
+            cout << "Already on '" << branchName << "'" << endl;
+            return;
+        }
+
+        requireCleanForSwitchOrMerge(repository, fileSystem);
+        vector<FileSnapshot> destination = getSnapshotById(repository,
+                                                             repository.branches[branchIndex].commitId);
+        updateWorkingTreeFromSnapshot(repository, fileSystem, destination);
+
+        repository.detached = false;
+        repository.detachedCommitId = 0;
+        repository.currentBranch = branchName;
+        cout << "Switched to branch '" << branchName << "'" << endl;
+    }
+
+    void checkoutCommit(Repository& repository,
+                        FileSystem& fileSystem,
+                        int commitId) {
+        requireNoMergeInProgress(repository);
+        if (repository.findCommitIndex(commitId) == -1) {
+            throw runtime_error("commit does not exist: " + to_string(commitId));
+        }
+
+        if (repository.detached && repository.detachedCommitId == commitId) {
+            cout << "HEAD is already at " << commitId << endl;
+            return;
+        }
+
+        requireCleanForSwitchOrMerge(repository, fileSystem);
+        vector<FileSnapshot> destination = getSnapshotById(repository, commitId);
+        updateWorkingTreeFromSnapshot(repository, fileSystem, destination);
+
+        repository.detached = true;
+        repository.detachedCommitId = commitId;
+        cout << "HEAD is now at " << commitId << endl;
+    }
+
 public:
     GitEngine() {
         configuredUserName = "";
@@ -1574,6 +1621,20 @@ public:
             }
 
             throw runtime_error("usage: git branch [NAME] | git branch -d NAME");
+        }
+
+        if (command == "checkout") {
+            if (tokens.size() != 3) {
+                throw runtime_error("usage: git checkout <BRANCH_NAME|COMMIT_ID>");
+            }
+            requireNoMergeInProgress(*repository);
+            if (isNumericName(tokens[2])) {
+                int commitId = parseCommitId(tokens[2]);
+                checkoutCommit(*repository, fileSystem, commitId);
+            } else {
+                checkoutBranch(*repository, fileSystem, tokens[2]);
+            }
+            return;
         }
 
         if (command == "diff") {
