@@ -78,9 +78,102 @@ def build_cases() -> List[Tuple[str, str]]:
     ))
 
     cases.append(case(
+        "checkout_file_to_nested_directory_and_back",
+        base_commands() + [
+            "git init", 'echo "root-file" > a', "git add .", 'git commit -m "file version"', "git branch fileVersion",
+            "rm a", "mkdir a", "cd a", "mkdir b", "cd b", 'echo "deep" > c.txt', "cd /",
+            "git add .", 'git commit -m "directory version"', "git checkout fileVersion", "cat a",
+            "git status", "git checkout main", "cd a/b", "cat c.txt", "git status",
+        ],
+        ["[main 2] directory version", "Switched to branch 'fileVersion'", "root-file", "Switched to branch 'main'", "deep", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "checkout_does_not_partially_change_tree_when_current_directory_would_be_replaced",
+        base_commands() + [
+            "git init", 'echo "root-file" > a', "git add .", 'git commit -m "file version"', "git branch fileVersion",
+            "rm a", "mkdir a", "cd a", "mkdir b", "cd b", 'echo "deep" > c.txt', "cd /",
+            "git add .", 'git commit -m "directory version"', "cd a/b", "git checkout fileVersion",
+            "pwd", "cat c.txt", "git status",
+        ],
+        ["Error: destination would replace the current working directory: a", "/a/b", "deep", "nothing to commit, working tree clean"],
+        ["Switched to branch 'fileVersion'"],
+    ))
+
+    cases.append(case(
+        "checkout_blocks_untracked_exact_collision_without_losing_file",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "git checkout feature", 'echo "target" > collision.txt', "git add .", 'git commit -m "add collision"',
+            "git checkout main", 'echo "local data" > collision.txt', "git checkout feature", "cat collision.txt", "git status",
+        ],
+        ["Error: untracked file would be overwritten by destination path: collision.txt", "local data", "Untracked files:", "collision.txt"],
+    ))
+
+    cases.append(case(
+        "checkout_blocks_untracked_file_directory_overlap",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "git checkout feature", 'echo "target file" > docs', "git add .", 'git commit -m "add docs file"',
+            "git checkout main", "mkdir docs", "cd docs", 'echo "local child" > local.txt', "cd /", "git checkout feature",
+            "cd docs", "cat local.txt", "cd /", "git status",
+        ],
+        ["Error: untracked file would be overwritten by destination path: docs/local.txt", "local child", "Untracked files:", "docs/local.txt"],
+    ))
+
+    cases.append(case(
+        "checkout_rejects_staged_and_modified_changes_without_switching",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "local staged" > a.txt', "git add a.txt", "git checkout feature", "cat a.txt", "git status",
+            "git reset a.txt", 'echo "local unstaged" > a.txt', "git checkout feature", "cat a.txt", "git status",
+        ],
+        ["Error: you have uncommitted changes; commit or discard them first", "local staged", "local unstaged", "On branch main", "Modified (not staged):"],
+    ))
+
+    cases.append(case(
+        "checkout_preserves_unrelated_untracked_file",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "git checkout feature", 'echo "feature" > feature.txt', "git add .", 'git commit -m "feature file"',
+            "git checkout main", 'echo "local" > local.txt', "git checkout feature", "cat local.txt", "cat feature.txt", "git status",
+        ],
+        ["Switched to branch 'feature'", "local", "feature", "Untracked files:", "local.txt"],
+    ))
+
+    cases.append(case(
+        "detached_head_disallows_commit_and_can_return_to_branch",
+        base_commands() + [
+            "git init", 'echo "one" > a.txt', "git add .", 'git commit -m "one"',
+            'echo "two" > a.txt', "git add .", 'git commit -m "two"', "git checkout 1",
+            'echo "detached change" > a.txt', "git add .", 'git commit -m "not allowed"',
+            'echo "one" > a.txt', "git reset a.txt", "git checkout main", "cat a.txt",
+        ],
+        ["HEAD is now at 1", "Error: cannot commit while HEAD is detached", "Switched to branch 'main'", "two"],
+    ))
+
+    cases.append(case(
         "pre_init_git_command_and_nested_init_errors_do_not_exit_program",
         ["git status", "mkdir a", "git init", "cd a", "git init", "cd /", "pwd"],
         ["Error: not a git repository", "Initialized empty Git repository in /", "Error: cannot initialize a nested or overlapping repository", "/"],
+    ))
+
+    cases.append(case(
+        "checkout_rejects_out_of_range_numeric_commit_id",
+        base_commands() + [
+            "git init", 'echo "one" > a.txt', "git add .", 'git commit -m "one"',
+            "git checkout 999999999999999999999999999999999999", "git status",
+        ],
+        ["Error: commit ID is out of range", "On branch main", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "invalid_numeric_branch_name_and_current_branch_deletion",
+        base_commands() + [
+            "git init", 'echo "one" > a.txt', "git add .", 'git commit -m "one"',
+            "git branch 123", "git branch -d main", "git branch",
+        ],
+        ["Error: invalid branch name", "Error: cannot delete the current branch", "* main"],
     ))
 
     cases.append(case(
