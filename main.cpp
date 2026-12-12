@@ -1411,6 +1411,80 @@ private:
         sort(repository.staging.begin(), repository.staging.end(), FileSystem::snapshotPathLess);
     }
 
+    bool sameLineState(bool firstExists,
+                       const string& firstLine,
+                       bool secondExists,
+                       const string& secondLine) const {
+        if (firstExists != secondExists) {
+            return false;
+        }
+        if (!firstExists) {
+            return true;
+        }
+        return firstLine == secondLine;
+    }
+
+    class MergeFileResult {
+    public:
+        bool conflict;
+        vector<string> lines;
+
+        MergeFileResult() {
+            conflict = false;
+        }
+    };
+
+    MergeFileResult mergeFileLines(const vector<string>& baseLines,
+                                   const vector<string>& currentLines,
+                                   const vector<string>& targetLines,
+                                   const string& targetBranchName) const {
+        MergeFileResult result;
+
+        int maximum = (int)baseLines.size();
+        if ((int)currentLines.size() > maximum) {
+            maximum = (int)currentLines.size();
+        }
+        if ((int)targetLines.size() > maximum) {
+            maximum = (int)targetLines.size();
+        }
+
+        for (int i = 0; i < maximum; i++) {
+            bool baseExists = i < (int)baseLines.size();
+            bool currentExists = i < (int)currentLines.size();
+            bool targetExists = i < (int)targetLines.size();
+
+            string baseLine = baseExists ? baseLines[i] : "";
+            string currentLine = currentExists ? currentLines[i] : "";
+            string targetLine = targetExists ? targetLines[i] : "";
+
+            if (sameLineState(currentExists, currentLine, targetExists, targetLine)) {
+                if (currentExists) {
+                    result.lines.push_back(currentLine);
+                }
+            } else if (sameLineState(currentExists, currentLine, baseExists, baseLine)) {
+                if (targetExists) {
+                    result.lines.push_back(targetLine);
+                }
+            } else if (sameLineState(targetExists, targetLine, baseExists, baseLine)) {
+                if (currentExists) {
+                    result.lines.push_back(currentLine);
+                }
+            } else {
+                result.conflict = true;
+                result.lines.push_back("<<<<<<< HEAD");
+                if (currentExists) {
+                    result.lines.push_back(currentLine);
+                }
+                result.lines.push_back("=======");
+                if (targetExists) {
+                    result.lines.push_back(targetLine);
+                }
+                result.lines.push_back(">>>>>>> " + targetBranchName);
+            }
+        }
+        return result;
+    }
+
     void checkoutBranch(Repository& repository,
                         FileSystem& fileSystem,
                         const string& branchName) {
