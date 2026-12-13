@@ -1485,6 +1485,253 @@ private:
         return result;
     }
 
+    void mergeBranches(Repository& repository,
+                       FileSystem& fileSystem,
+                       const string& targetBranchName) {
+        requireNoMergeInProgress(repository);
+        if (repository.detached) {
+            throw runtime_error("cannot merge while HEAD is detached");
+        }
+
+        int targetIndex = repository.findBranchIndex(targetBranchName);
+        if (targetIndex == -1) {
+            throw runtime_error("branch does not exist: " + targetBranchName);
+        }
+
+        requireCleanForMerge(repository, fileSystem);
+
+        int currentId = repository.getHeadId();
+        int targetId = repository.branches[targetIndex].commitId;
+
+        if (isAncestor(repository, targetId, currentId)) {
+            cout << "Already up to date" << endl;
+            return;
+        }
+
+        if (isAncestor(repository, currentId, targetId)) {
+            vector<FileSnapshot> targetSnapshot = getSnapshotById(repository, targetId);
+            updateWorkingTreeFromSnapshot(repository, fileSystem, targetSnapshot);
+            int currentIndex = repository.findBranchIndex(repository.currentBranch);
+            repository.branches[currentIndex].commitId = targetId;
+            cout << "Fast-forward" << endl;
+            return;
+        }
+
+        // A non-fast-forward merge creates a merge commit, so identity is needed now.
+        requireCommitIdentity();
+
+        int baseId = findCommonAncestor(repository, currentId, targetId);
+        vector<FileSnapshot> baseSnapshot = getSnapshotById(repository, baseId);
+        vector<FileSnapshot> currentSnapshot = getSnapshotById(repository, currentId);
+        vector<FileSnapshot> targetSnapshot = getSnapshotById(repository, targetId);
+
+        vector<string> allPaths;
+        for (int i = 0; i < (int)baseSnapshot.size(); i++) {
+            allPaths.push_back(baseSnapshot[i].path);
+        }
+        for (int i = 0; i < (int)currentSnapshot.size(); i++) {
+            if (find(allPaths.begin(), allPaths.end(), currentSnapshot[i].path) == allPaths.end()) {
+                allPaths.push_back(currentSnapshot[i].path);
+            }
+        }
+        for (int i = 0; i < (int)targetSnapshot.size(); i++) {
+            if (find(allPaths.begin(), allPaths.end(), targetSnapshot[i].path) == allPaths.end()) {
+                allPaths.push_back(targetSnapshot[i].path);
+            }
+        }
+        sort(allPaths.begin(), allPaths.end());
+
+        vector<FileSnapshot> mergedSnapshot = currentSnapshot;
+        vector<FileSnapshot> conflictWorkingFiles;
+        vector<string> conflictPaths;
+        vector<string> conflictMessages;
+
+        // Build a result for every file path.
+        for (int i = 0; i < (int)allPaths.size(); i++) {
+            string path = allPaths[i];
+            int baseIndex = findSnapshotIndex(baseSnapshot, path);
+            int currentIndex = findSnapshotIndex(currentSnapshot, path);
+            int targetFileIndex = findSnapshotIndex(targetSnapshot, path);
+
+            bool baseExists = baseIndex != -1;
+            bool currentExists = currentIndex != -1;
+            bool targetExists = targetFileIndex != -1;
+
+            vector<string> baseLines;
+            vector<string> currentLines;
+            vector<string> targetLines;
+            if (baseExists) {
+                baseLines = baseSnapshot[baseIndex].lines;
+            }
+            if (currentExists) {
+                currentLines = currentSnapshot[currentIndex].lines;
+            }
+            if (targetExists) {
+                targetLines = targetSnapshot[targetFileIndex].lines;
+            }
+
+            // Both branches deleted the file.
+            if (!currentExists && !targetExists) {
+                removeSnapshotFile(mergedSnapshot, path);
+                continue;
+            }
+
+            // File exists in only one branch.
+            if (!currentExists && targetExists) {
+                if (!baseExists || targetLines == baseLines) {
+                    // Added only in target, or deletion on current against unchanged target.
+                    if (!baseExists) {
+                        setSnapshotFile(mergedSnapshot, path, targetLines);
+                    } else {
+                        removeSnapshotFile(mergedSnapshot, path);
+                    }
+                } else {
+                    // Target modified a file that current deleted.
+                    conflictPaths.push_back(path);
+                    conflictWorkingFiles.push_back(FileSnapshot(path, targetLines));
+                    conflictMessages.push_back("delete/modify");
+                }
+                continue;
+            }
+
+            if (currentExists && !targetExists) {
+                if (!baseExists || currentLines == baseLines) {
+                    // Added only in current, or deletion on target against unchanged current.
+                    if (!baseExists) {
+                        setSnapshotFile(mergedSnapshot, path, currentLines);
+                    } else {
+                        removeSnapshotFile(mergedSnapshot, path);
+                    }
+                } else {
+                    // Current modified a file that target deleted.
+                    conflictPaths.push_back(path);
+                    conflictWorkingFiles.push_back(FileSnapshot(path, currentLines));
+                    conflictMessages.push_back("delete/modify");
+                }
+                continue;
+            }
+
+            // Both sides contain the file.
+            if (currentLines == targetLines) {
+                setSnapshotFile(mergedSnapshot, path, currentLines);
+            } else if (baseExists && currentLines == baseLines) {
+                setSnapshotFile(mergedSnapshot, path, targetLines);
+            } else if (baseExists && targetLines == baseLines) {
+                setSnapshotFile(mergedSnapshot, path, currentLines);
+            } else if (!baseExists) {
+                // Added independently on both branches with different content.
+                // The common version is treated as an empty file, so every
+                // line number whose content differs (including a line that
+                // exists on only one side) becomes its own conflict block.
+                vector<string> mergedLines;
+                size_t lineCount = max(currentLines.size(), targetLines.size());
+                for (size_t line = 0; line < lineCount; line++) {
+                    bool hasCurrent = line < currentLines.size();
+                    bool hasTarget = line < targetLines.size();
+                    if (hasCurrent && hasTarget && currentLines[line] == targetLines[line]) {
+                        mergedLines.push_back(currentLines[line]);
+                        continue;
+                    }
+                    mergedLines.push_back("<<<<<<< HEAD");
+                    if (hasCurrent) {
+                        mergedLines.push_back(currentLines[line]);
+                    }
+                    mergedLines.push_back("=======");
+                    if (hasTarget) {
+                        mergedLines.push_back(targetLines[line]);
+                    }
+                    mergedLines.push_back(">>>>>>> " + targetBranchName);
+                }
+                conflictPaths.push_back(path);
+                conflictWorkingFiles.push_back(FileSnapshot(path, mergedLines));
+                conflictMessages.push_back("content");
+            } else {
+                MergeFileResult fileResult = mergeFileLines(baseLines,
+                                                            currentLines,
+                                                            targetLines,
+                                                            targetBranchName);
+                if (fileResult.conflict) {
+                    conflictPaths.push_back(path);
+                    conflictWorkingFiles.push_back(FileSnapshot(path, fileResult.lines));
+                    conflictMessages.push_back("content");
+                } else {
+                    setSnapshotFile(mergedSnapshot, path, fileResult.lines);
+                }
+            }
+        }
+
+        // Check the complete set of paths that will be written, including
+        // conflict-marker files, before changing either the Working Directory
+        // or Staging. Untracked files that do not overlap these paths are kept.
+        vector<FileSnapshot> plannedFiles = mergedSnapshot;
+        for (int i = 0; i < (int)conflictWorkingFiles.size(); i++) {
+            if (!snapshotContains(plannedFiles, conflictWorkingFiles[i].path)) {
+                plannedFiles.push_back(conflictWorkingFiles[i]);
+            }
+        }
+        validateSnapshotPaths(plannedFiles);
+        ensureNoUntrackedOverwrite(repository, fileSystem, plannedFiles);
+
+        // Apply all non-conflicting results to both Working Directory and Staging.
+        for (int i = 0; i < (int)currentSnapshot.size(); i++) {
+            if (!snapshotContains(mergedSnapshot, currentSnapshot[i].path)) {
+                bool isConflict = find(conflictPaths.begin(), conflictPaths.end(), currentSnapshot[i].path)
+                                  != conflictPaths.end();
+                if (!isConflict) {
+                    vector<string> absoluteParts = absolutePartsForSnapshotPath(repository.rootPath,
+                                                                                  currentSnapshot[i].path);
+                    fileSystem.removeFileAbsolute(absoluteParts);
+                }
+            }
+        }
+
+        for (int i = 0; i < (int)mergedSnapshot.size(); i++) {
+            bool isConflict = find(conflictPaths.begin(), conflictPaths.end(), mergedSnapshot[i].path)
+                              != conflictPaths.end();
+            if (!isConflict) {
+                vector<string> absoluteParts = absolutePartsForSnapshotPath(repository.rootPath,
+                                                                              mergedSnapshot[i].path);
+                fileSystem.setFileAbsolute(absoluteParts, mergedSnapshot[i].lines);
+            }
+        }
+        repository.staging = mergedSnapshot;
+        sort(repository.staging.begin(), repository.staging.end(), FileSystem::snapshotPathLess);
+
+        // Conflict files are written only to the Working Directory, not Staging.
+        repository.unresolvedConflicts.clear();
+        for (int i = 0; i < (int)conflictWorkingFiles.size(); i++) {
+            vector<string> absoluteParts = absolutePartsForSnapshotPath(repository.rootPath,
+                                                                          conflictWorkingFiles[i].path);
+            fileSystem.setFileAbsolute(absoluteParts, conflictWorkingFiles[i].lines);
+            repository.unresolvedConflicts.push_back(conflictWorkingFiles[i].path);
+        }
+
+        if (conflictPaths.size() > 0) {
+            repository.mergeInProgress = true;
+            repository.mergeTargetBranch = targetBranchName;
+            repository.mergeCurrentBranch = repository.currentBranch;
+            repository.mergeParentId = targetId;
+
+            for (int i = 0; i < (int)conflictPaths.size(); i++) {
+                if (conflictMessages[i] == "content") {
+                    cout << "CONFLICT (content): Merge conflict in " << conflictPaths[i] << endl;
+                } else {
+                    cout << "CONFLICT (delete/modify): " << conflictPaths[i] << endl;
+                }
+            }
+            cout << "Automatic merge failed; fix conflicts and then commit the result." << endl;
+            return;
+        }
+
+        // No conflicts: create the two-parent merge commit automatically.
+        repository.mergeInProgress = true;
+        repository.mergeTargetBranch = targetBranchName;
+        repository.mergeCurrentBranch = repository.currentBranch;
+        repository.mergeParentId = targetId;
+        string mergeMessage = "Merge branch '" + targetBranchName + "' into " + repository.currentBranch;
+        createCommit(repository, mergeMessage);
+    }
+
     void checkoutBranch(Repository& repository,
                         FileSystem& fileSystem,
                         const string& branchName) {
@@ -1758,6 +2005,14 @@ public:
                     cout << "+ " << newLines[i] << endl;
                 }
             }
+            return;
+        }
+
+        if (command == "merge") {
+            if (tokens.size() != 3) {
+                throw runtime_error("usage: git merge <BRANCH_NAME>");
+            }
+            mergeBranches(*repository, fileSystem, tokens[2]);
             return;
         }
 
