@@ -1,0 +1,16 @@
+git config user.name "Sajad"
+git config user.email "sajad@example.com"
+git init
+echo "base" > app.txt
+git add .
+git commit -m "create base file"
+git branch feature
+git checkout feature
+echo "feature work" >> app.txt
+git add app.txt
+git commit -m "add feature line"
+git checkout main
+git merge feature
+cat app.txt
+git log
+exit

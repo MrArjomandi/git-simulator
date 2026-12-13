@@ -1,0 +1,20 @@
+git config user.name "Sajad"
+git config user.email "sajad@example.com"
+git init
+echo "base" > common.txt
+git add .
+git commit -m "create common file"
+git branch feature
+git checkout feature
+echo "feature content" > feature.txt
+git add .
+git commit -m "add feature file"
+git checkout main
+echo "main content" > main.txt
+git add .
+git commit -m "add main file"
+git merge feature
+git status
+ls
+git log
+exit

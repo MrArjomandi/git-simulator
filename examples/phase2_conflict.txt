@@ -1,0 +1,23 @@
+git config user.name "Sajad"
+git config user.email "sajad@example.com"
+git init
+echo "base line" > note.txt
+git add .
+git commit -m "create base note"
+git branch feature
+git checkout feature
+echo "feature line" >> note.txt
+git add note.txt
+git commit -m "append feature line"
+git checkout main
+echo "main line" >> note.txt
+git add note.txt
+git commit -m "append main line"
+git merge feature
+cat note.txt
+git status
+echo "resolved line" > note.txt
+git add note.txt
+git commit -m "resolve merge conflict"
+git log
+exit
