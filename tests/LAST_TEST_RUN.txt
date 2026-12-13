@@ -1,0 +1,40 @@
+Test mode: AddressSanitizer + UndefinedBehaviorSanitizer
+Compiler: g++
+Standard: C++11
+
+PASS | compile
+PASS | phase1_basic_commit_status_and_log
+PASS | git_reset_new_file_returns_to_untracked
+PASS | git_reset_modified_file_keeps_working_content
+PASS | git_add_dot_stages_nested_files_and_deletions
+PASS | fast_forward_merge
+PASS | already_up_to_date_merge
+PASS | auto_merge_two_independent_files
+PASS | identical_branch_snapshots_still_create_two_parent_merge_commit
+PASS | ordinary_empty_commit_is_rejected
+PASS | content_conflict_resolve_using_head_even_when_snapshot_unchanged
+PASS | modify_delete_conflict_choose_delete_when_current_branch_deleted
+PASS | modify_delete_conflict_choose_modified_file
+PASS | modify_delete_conflict_opposite_direction_choose_delete
+PASS | multiple_conflicts_block_commit_until_all_resolved
+PASS | checkout_file_to_nested_directory_and_back
+PASS | checkout_does_not_partially_change_tree_when_current_directory_would_be_replaced
+PASS | checkout_blocks_untracked_exact_collision_without_losing_file
+PASS | checkout_blocks_untracked_file_directory_overlap
+PASS | checkout_rejects_staged_and_modified_changes_without_switching
+PASS | checkout_preserves_unrelated_untracked_file
+PASS | merge_preserves_unrelated_untracked_file
+PASS | merge_blocks_untracked_exact_collision_without_losing_file
+PASS | merge_blocks_untracked_parent_child_collision
+PASS | merge_in_progress_blocks_checkout_and_second_merge
+PASS | content_conflict_on_same_new_file
+PASS | conflict_when_new_file_on_both_branches_extends_other_version
+PASS | conflict_when_new_file_on_current_branch_extends_target_version
+PASS | new_file_on_both_branches_conflicts_per_line_with_empty_base
+PASS | detached_head_disallows_commit_and_can_return_to_branch
+PASS | pre_init_git_command_and_nested_init_errors_do_not_exit_program
+PASS | checkout_rejects_out_of_range_numeric_commit_id
+PASS | invalid_numeric_branch_name_and_current_branch_deletion
+PASS | diff_line_changes_and_untracked_diff_error
+
+Integration test summary: 33 passed, 0 failed, 33 total.
