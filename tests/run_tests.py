@@ -68,6 +68,48 @@ def build_cases() -> List[Tuple[str, str]]:
     ))
 
     cases.append(case(
+        "fast_forward_merge",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"',
+            "git branch feature", "git checkout feature", 'echo "feature" >> a.txt',
+            "git add .", 'git commit -m "feature update"', "git checkout main", "git merge feature",
+            "cat a.txt", "git status",
+        ],
+        ["Fast-forward", "base", "feature", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "already_up_to_date_merge",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"',
+            "git branch feature", "git merge feature",
+        ],
+        ["Already up to date"],
+    ))
+
+    cases.append(case(
+        "auto_merge_two_independent_files",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"',
+            "git branch feature", 'echo "main file" > main.txt', "git add .", 'git commit -m "main file"',
+            "git checkout feature", 'echo "feature file" > feature.txt', "git add .", 'git commit -m "feature file"',
+            "git checkout main", "git merge feature", "cat main.txt", "cat feature.txt", "git log",
+        ],
+        ["[main 4] Merge branch 'feature' into main", "main file", "feature file", "commit 3"],
+    ))
+
+    cases.append(case(
+        "identical_branch_snapshots_still_create_two_parent_merge_commit",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "same result" > a.txt', "git add .", 'git commit -m "main update"',
+            "git checkout feature", 'echo "same result" > a.txt', "git add .", 'git commit -m "feature update"',
+            "git checkout main", "git merge feature", "git log",
+        ],
+        ["[main 4] Merge branch 'feature' into main", "commit 3", "commit 2", "commit 1"],
+    ))
+
+    cases.append(case(
         "ordinary_empty_commit_is_rejected",
         base_commands() + [
             "git init", 'echo "one" > a.txt', "git add .", 'git commit -m "one"',
@@ -75,6 +117,68 @@ def build_cases() -> List[Tuple[str, str]]:
         ],
         ["nothing to commit, working tree clean", "commit 1"],
         ["empty commit", "commit 2"],
+    ))
+
+    cases.append(case(
+        "content_conflict_resolve_using_head_even_when_snapshot_unchanged",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "main-change" > a.txt', "git add .", 'git commit -m "main change"',
+            "git checkout feature", 'echo "feature-change" > a.txt', "git add .", 'git commit -m "feature change"',
+            "git checkout main", "git merge feature", 'echo "main-change" > a.txt', "git add a.txt",
+            'git commit -m "resolve keep head"', "git log", "git status",
+        ],
+        ["CONFLICT (content): Merge conflict in a.txt", "[main 4] resolve keep head", "commit 3", "nothing to commit, working tree clean"],
+        [],
+    ))
+
+    cases.append(case(
+        "modify_delete_conflict_choose_delete_when_current_branch_deleted",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "rm a.txt", "git add a.txt", 'git commit -m "delete on main"',
+            "git checkout feature", 'echo "changed" > a.txt', "git add a.txt", 'git commit -m "modify on feature"',
+            "git checkout main", "git merge feature", "rm a.txt", "git add a.txt",
+            'git commit -m "resolve by delete"', "git status", "cat a.txt", "git log",
+        ],
+        ["CONFLICT (delete/modify): a.txt", "[main 4] resolve by delete", "nothing to commit, working tree clean", "Error: file does not exist: a.txt", "commit 3"],
+    ))
+
+    cases.append(case(
+        "modify_delete_conflict_choose_modified_file",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "rm a.txt", "git add a.txt", 'git commit -m "delete on main"',
+            "git checkout feature", 'echo "changed" > a.txt', "git add a.txt", 'git commit -m "modify on feature"',
+            "git checkout main", "git merge feature", 'echo "resolved content" > a.txt', "git add a.txt",
+            'git commit -m "resolve with file"', "cat a.txt", "git status",
+        ],
+        ["CONFLICT (delete/modify): a.txt", "[main 4] resolve with file", "resolved content", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "modify_delete_conflict_opposite_direction_choose_delete",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "main changed" > a.txt', "git add .", 'git commit -m "modify on main"',
+            "git checkout feature", "rm a.txt", "git add a.txt", 'git commit -m "delete on feature"',
+            "git checkout main", "git merge feature", "rm a.txt", "git add a.txt",
+            'git commit -m "resolve by delete"', "git status",
+        ],
+        ["CONFLICT (delete/modify): a.txt", "[main 4] resolve by delete", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "multiple_conflicts_block_commit_until_all_resolved",
+        base_commands() + [
+            "git init", 'echo "base-a" > a.txt', 'echo "base-b" > b.txt', "git add .", 'git commit -m "base"',
+            "git branch feature", 'echo "main-a" > a.txt', 'echo "main-b" > b.txt', "git add .", 'git commit -m "main edits"',
+            "git checkout feature", 'echo "feature-a" > a.txt', 'echo "feature-b" > b.txt', "git add .", 'git commit -m "feature edits"',
+            "git checkout main", "git merge feature", 'echo "resolved-a" > a.txt', "git add a.txt",
+            'git commit -m "try early commit"', 'echo "resolved-b" > b.txt', "git add b.txt", 'git commit -m "finish merge"', "git status",
+        ],
+        ["CONFLICT (content): Merge conflict in a.txt", "CONFLICT (content): Merge conflict in b.txt",
+         "Error: cannot commit: unresolved merge conflicts remain", "[main 4] finish merge", "nothing to commit, working tree clean"],
     ))
 
     cases.append(case(
@@ -139,6 +243,102 @@ def build_cases() -> List[Tuple[str, str]]:
             "git checkout main", 'echo "local" > local.txt', "git checkout feature", "cat local.txt", "cat feature.txt", "git status",
         ],
         ["Switched to branch 'feature'", "local", "feature", "Untracked files:", "local.txt"],
+    ))
+
+    cases.append(case(
+        "merge_preserves_unrelated_untracked_file",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "main" > main.txt', "git add .", 'git commit -m "main addition"',
+            "git checkout feature", 'echo "feature" > feature.txt', "git add .", 'git commit -m "feature addition"',
+            "git checkout main", 'echo "local" > local.txt', "git merge feature", "cat local.txt", "cat feature.txt", "git status",
+        ],
+        ["[main 4] Merge branch 'feature' into main", "local", "feature", "Untracked files:", "local.txt"],
+    ))
+
+    cases.append(case(
+        "merge_blocks_untracked_exact_collision_without_losing_file",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "git checkout feature", 'echo "target" > target.txt', "git add .", 'git commit -m "feature target"',
+            "git checkout main", 'echo "keep me" > target.txt', "git merge feature", "cat target.txt", "git status",
+        ],
+        ["Error: untracked file would be overwritten by destination path: target.txt", "keep me", "Untracked files:", "target.txt"],
+    ))
+
+    cases.append(case(
+        "merge_blocks_untracked_parent_child_collision",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            "git checkout feature", 'echo "target file" > docs', "git add .", 'git commit -m "feature docs file"',
+            "git checkout main", "mkdir docs", "cd docs", 'echo "local child" > local.txt', "cd /", "git merge feature",
+            "cd docs", "cat local.txt", "cd /", "git status",
+        ],
+        ["Error: untracked file would be overwritten by destination path: docs/local.txt", "local child", "Untracked files:", "docs/local.txt"],
+    ))
+
+    cases.append(case(
+        "merge_in_progress_blocks_checkout_and_second_merge",
+        base_commands() + [
+            "git init", 'echo "base" > a.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "main" > a.txt', "git add .", 'git commit -m "main"',
+            "git checkout feature", 'echo "feature" > a.txt', "git add .", 'git commit -m "feature"',
+            "git checkout main", "git merge feature", "git checkout feature", "git merge feature",
+            'echo "resolved" > a.txt', "git add a.txt", 'git commit -m "resolve"', "git status",
+        ],
+        ["CONFLICT (content): Merge conflict in a.txt", "Error: a merge is already in progress; resolve conflicts and commit first", "[main 4] resolve", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "content_conflict_on_same_new_file",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "main new" > new.txt', "git add .", 'git commit -m "main adds file"',
+            "git checkout feature", 'echo "feature new" > new.txt', "git add .", 'git commit -m "feature adds file"',
+            "git checkout main", "git merge feature", "cat new.txt", 'echo "resolved new" > new.txt',
+            "git add new.txt", 'git commit -m "resolve new file"', "cat new.txt", "git status",
+        ],
+        ["CONFLICT (content): Merge conflict in new.txt", "<<<<<<< HEAD", "=======", ">>>>>>> feature", "resolved new", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "conflict_when_new_file_on_both_branches_extends_other_version",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "A" > shared.txt', "git add .", 'git commit -m "add shared on main"',
+            "git checkout feature", 'echo "A" > shared.txt', 'echo "B" >> shared.txt', "git add .",
+            'git commit -m "add shared on feature"',
+            "git checkout main", "git merge feature", "cat shared.txt", "git status",
+        ],
+        ["CONFLICT (content): Merge conflict in shared.txt", "A⏎<<<<<<< HEAD⏎=======⏎B⏎>>>>>>> feature", "modified: shared.txt"],
+        ["Merge branch 'feature' into main", "nothing to commit, working tree clean"],
+    ))
+
+    cases.append(case(
+        "conflict_when_new_file_on_current_branch_extends_target_version",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "A" > shared.txt', 'echo "B" >> shared.txt', "git add .", 'git commit -m "add shared on main"',
+            "git checkout feature", 'echo "A" > shared.txt', "git add .", 'git commit -m "add shared on feature"',
+            "git checkout main", "git merge feature", "cat shared.txt",
+            'git commit -m "must not be allowed"',
+        ],
+        ["CONFLICT (content): Merge conflict in shared.txt", "A⏎<<<<<<< HEAD⏎B⏎=======⏎>>>>>>> feature"],
+        ["Merge branch 'feature' into main"],
+    ))
+
+    cases.append(case(
+        "new_file_on_both_branches_conflicts_per_line_with_empty_base",
+        base_commands() + [
+            "git init", 'echo "base" > common.txt', "git add .", 'git commit -m "base"', "git branch feature",
+            'echo "A" > shared.txt', 'echo "B" >> shared.txt', "git add .", 'git commit -m "add shared on main"',
+            "git checkout feature", 'echo "A" > shared.txt', 'echo "C" >> shared.txt', 'echo "D" >> shared.txt', "git add .",
+            'git commit -m "add shared on feature"',
+            "git checkout main", "git merge feature", "cat shared.txt",
+        ],
+        ["CONFLICT (content): Merge conflict in shared.txt",
+         "A⏎<<<<<<< HEAD⏎B⏎=======⏎C⏎>>>>>>> feature⏎<<<<<<< HEAD⏎=======⏎D⏎>>>>>>> feature"],
+        ["Merge branch 'feature' into main"],
     ))
 
     cases.append(case(
